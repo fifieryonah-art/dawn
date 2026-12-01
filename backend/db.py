@@ -46,7 +46,6 @@ def init_db() -> None:
     finally:
         conn.close()
 
-
 # ---- long-term memory helpers ----
 
 def list_memories() -> list[dict]:

@@ -1,5 +1,9 @@
 import os
 import re
+import httpx
+from fastapi import File, UploadFile
+
+import jobs as jobsvc
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -9,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+
 
 import google_auth as ga
 from db import add_memory, delete_memory, get_conn, init_db, list_memories
@@ -24,6 +29,7 @@ Status = Literal["Planned", "In progress", "Done"]
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    jobsvc.init_jobs_tables()
     yield
 
 
@@ -54,6 +60,17 @@ class ChatIn(BaseModel):
 
 class MemoryIn(BaseModel):
     content: str = Field(min_length=1, max_length=200)
+
+class JobSearch(BaseModel):
+    query: str = Field(min_length=1, max_length=80)
+
+
+class JobText(BaseModel):
+    text: str = Field(min_length=20, max_length=8000)
+
+
+class JobStatus(BaseModel):
+    status: Literal["New", "Saved", "Applied", "Interview", "Rejected"]
 
 
 def row_to_task(row) -> dict:
@@ -233,3 +250,87 @@ def mail_draft(email_id: str):
         raise HTTPException(status_code=401, detail="login_expired")
     except Exception:
         raise HTTPException(status_code=502, detail="Could not write a draft right now.")
+
+
+# ---------- jobs ----------
+
+def run_jobs(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="The job source is not reachable right now.")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Something went wrong. Please try again.")
+
+
+def read_upload(file: UploadFile) -> bytes:
+    data = file.file.read(jobsvc.MAX_FILE + 1)
+    if len(data) > jobsvc.MAX_FILE:
+        raise HTTPException(status_code=413, detail="That file is too large (5 MB maximum).")
+    return data
+
+
+@app.get("/jobs")
+def get_jobs():
+    return jobsvc.list_jobs()
+
+
+@app.post("/jobs/search")
+def jobs_search(body: JobSearch):
+    return run_jobs(jobsvc.search_remote, body.query)
+
+
+@app.post("/jobs/text")
+def jobs_text(body: JobText):
+    return run_jobs(jobsvc.add_from_text, body.text)
+
+
+@app.post("/jobs/upload")
+def jobs_upload(file: UploadFile = File(...)):
+    return run_jobs(jobsvc.add_from_file, read_upload(file))
+
+
+@app.patch("/jobs/{job_id}")
+def jobs_status(job_id: int, body: JobStatus):
+    if not run_jobs(jobsvc.set_status, job_id, body.status):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"ok": True}
+
+
+@app.post("/jobs/{job_id}/letter")
+def jobs_letter(job_id: int):
+    # Letters are written only through this endpoint, which the Draft button calls.
+    # It is not an agent tool, so the agent can never write one by itself.
+    return {"letter": run_jobs(jobsvc.draft_letter, job_id)}
+
+
+@app.post("/jobs/{job_id}/tailor")
+def jobs_tailor(job_id: int):
+    # Runs only when the Tailor my CV button is pressed. It is not an agent tool.
+    return run_jobs(jobsvc.tailor_cv, job_id)
+
+
+@app.get("/profile")
+def get_profile():
+    cv = jobsvc.get_cv()
+    return {"has_cv": bool(cv), "chars": len(cv)}
+
+
+@app.post("/profile/cv/text")
+def cv_text(body: JobText):
+    run_jobs(jobsvc.set_cv, body.text)
+    return {"ok": True}
+
+
+@app.post("/profile/cv/upload")
+def cv_upload(file: UploadFile = File(...)):
+    text = run_jobs(jobsvc.file_to_text, read_upload(file))
+    run_jobs(jobsvc.set_cv, text)
+    return {"ok": True}
+
+
+@app.delete("/profile/cv", status_code=204)
+def cv_delete():
+    jobsvc.clear_cv()
