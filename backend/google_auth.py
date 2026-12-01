@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -16,7 +17,10 @@ os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
 TOKEN_PATH = Path(__file__).parent / "token.json"
 REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/google/callback")
-SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]  # read-only for now
+
+GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
+CALENDAR = "https://www.googleapis.com/auth/calendar.events.readonly"
+SCOPES = [GMAIL, CALENDAR]  # both read-only
 
 _pending: dict[str, str | None] = {}  # sign-in state -> PKCE code verifier
 
@@ -27,6 +31,10 @@ class NotConnected(Exception):
 
 class LoginExpired(Exception):
     pass
+
+
+class NeedsReconnect(Exception):
+    """The saved login does not include a permission this feature needs."""
 
 
 def _flow() -> Flow:
@@ -72,10 +80,16 @@ def disconnect() -> None:
     TOKEN_PATH.unlink(missing_ok=True)
 
 
-def gmail_service():
+def _creds(required_scope: str) -> Credentials:
     if not TOKEN_PATH.exists():
         raise NotConnected()
-    creds = Credentials.from_authorized_user_file(str(TOKEN_PATH), SCOPES)
+    try:
+        granted = set(json.loads(TOKEN_PATH.read_text()).get("scopes") or [])
+    except Exception:
+        granted = set()
+    if required_scope not in granted:
+        raise NeedsReconnect()
+    creds = Credentials.from_authorized_user_file(str(TOKEN_PATH))  # uses the scopes saved in the file
     if not creds.valid:
         if not creds.refresh_token:
             raise LoginExpired()
@@ -85,4 +99,12 @@ def gmail_service():
         except RefreshError:
             TOKEN_PATH.unlink(missing_ok=True)
             raise LoginExpired()
-    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+    return creds
+
+
+def gmail_service():
+    return build("gmail", "v1", credentials=_creds(GMAIL), cache_discovery=False)
+
+
+def calendar_service():
+    return build("calendar", "v3", credentials=_creds(CALENDAR), cache_discovery=False)

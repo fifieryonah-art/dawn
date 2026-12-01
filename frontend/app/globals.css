@@ -91,9 +91,24 @@ nav button.tab.active { color: var(--rust); }
 nav button.tab:disabled { opacity: 0.6; cursor: default; }
 .mic { width: 66px; height: 66px; margin: -30px auto 0; border-radius: 50%; border: 4px solid var(--bg); background: var(--rust); color: var(--rust-ink); font-size: 26px; }
 
+nav a.tab { background: none; border: 0; display: grid; justify-items: center; gap: 2px; font-size: 13px; font-weight: 600; color: var(--muted); padding: 6px 0; text-decoration: none; }
+nav a.tab.active { color: var(--rust); }
+.draft { width: 100%; min-height: 170px; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--ink); font: inherit; line-height: 1.5; resize: vertical; }
+.row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+.sender { font-weight: 700; }
+
+
 .mic.listening { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 14px color-mix(in srgb, var(--rust) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .mic.listening { animation: none; } }
 .goal { flex-wrap: wrap; }
 .goal input { min-width: 100%; }
 .modes { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
+.sel { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 10px; padding: 8px 10px; font: inherit; }
+.fit { font-weight: 800; }
+.stack { display: grid; gap: 8px; margin-top: 8px; }
+.stack textarea { width: 100%; min-height: 110px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--ink); font: inherit; resize: vertical; }
+
+a.btn { display: inline-block; text-decoration: none; }
+a.link { text-decoration: none; }

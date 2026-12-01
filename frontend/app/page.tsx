@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import Briefing from "./Briefing";
 import MemoryCard from "./MemoryCard";
 
 type Status = "Planned" | "In progress" | "Done";
@@ -227,23 +229,7 @@ export default function Home() {
         <span className="alarm">⏰ 07:00</span>
       </div>
 
-      <section className="card" aria-label="Morning briefing">
-        <div className="card-head"><h2>Morning briefing</h2><span className="muted">Ready</span></div>
-        <div className="stats">
-          <div className="stat"><b>2</b><span>Events</span></div>
-          <div className="stat"><b>2</b><span>Priority mail</span></div>
-          <div className="stat"><b>3</b><span>Job matches</span></div>
-        </div>
-        <div className="line"><span>Design sync with Maya</span><span className="muted">10:30</span></div>
-        <div className="line">
-          <span>Missed call: Alex Chen</span>
-          <button className="link" onClick={() => setNote("Call back reminder set (sample)")}>Call back</button>
-        </div>
-        <div className="line">
-          <span className="muted">Missed a call that is not listed?</span>
-          <button className="link" onClick={() => setNote("Log a missed call comes later")}>Log a call</button>
-        </div>
-      </section>
+      <Briefing refreshKey={memVersion} />
 
       <section className="card" aria-label="Today's goal">
         <h2>What do you want to do today?</h2>
@@ -299,6 +285,7 @@ export default function Home() {
       </section>
 
       <MemoryCard refreshKey={memVersion} />
+
       <section className="card" aria-label="Evening review">
         <button className="evening-toggle" onClick={() => setShowEvening((s) => !s)} aria-expanded={showEvening}>
           <h2>Evening review</h2>
@@ -319,7 +306,7 @@ export default function Home() {
 
       <nav aria-label="Main">
         <button className="tab active">Today</button>
-        <button className="tab" disabled>Mail</button>
+        <Link className="tab" href="/mail">Mail</Link>
         <button
           className={`mic ${listening ? "listening" : ""}`}
           aria-label={listening ? "Stop listening" : "Talk to Dawn"}
@@ -328,7 +315,7 @@ export default function Home() {
         >
           🎤
         </button>
-        <button className="tab" disabled>Jobs</button>
+        <Link className="tab" href="/jobs">Jobs</Link>
         <button className="tab" disabled>Music</button>
       </nav>
     </div>

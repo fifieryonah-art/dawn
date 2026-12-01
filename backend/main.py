@@ -317,6 +317,13 @@ def get_profile():
     cv = jobsvc.get_cv()
     return {"has_cv": bool(cv), "chars": len(cv)}
 
+# ---------- briefing ----------
+
+@app.get("/briefing")
+def get_briefing():
+    import briefing
+    return briefing.build()
+
 
 @app.post("/profile/cv/text")
 def cv_text(body: JobText):
