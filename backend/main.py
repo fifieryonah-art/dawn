@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
+from clock import today_str, tomorrow_str
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,6 +62,14 @@ class ChatIn(BaseModel):
 class MemoryIn(BaseModel):
     content: str = Field(min_length=1, max_length=200)
 
+class SendIn(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+    to: str = Field(min_length=3, max_length=320)
+
+class CallIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    note: str = Field(default="", max_length=200)
+
 class JobSearch(BaseModel):
     query: str = Field(min_length=1, max_length=80)
 
@@ -100,7 +109,11 @@ def health():
 def list_tasks():
     conn = get_conn()
     try:
-        rows = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM tasks WHERE COALESCE(day, :t) <= :t "
+            "AND (COALESCE(day, :t) = :t OR status != 'Done') ORDER BY id",
+            {"t": today_str()},
+        ).fetchall()
         return [row_to_task(r) for r in rows]
     finally:
         conn.close()
@@ -112,8 +125,8 @@ def create_task(body: TaskCreate):
     conn = get_conn()
     try:
         cur = conn.execute(
-            "INSERT INTO tasks (title, hint, status) VALUES (?, ?, 'Planned')",
-            (body.title.strip(), hint),
+            "INSERT INTO tasks (title, hint, status, day) VALUES (?, ?, 'Planned', ?)",
+            (body.title.strip(), hint, today_str()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -341,3 +354,92 @@ def cv_upload(file: UploadFile = File(...)):
 @app.delete("/profile/cv", status_code=204)
 def cv_delete():
     jobsvc.clear_cv()
+
+def check_id(email_id: str) -> None:
+    if not re.fullmatch(r"[0-9a-fA-F]{6,32}", email_id):
+        raise HTTPException(status_code=400, detail="Bad email id")
+
+
+def mail_errors(fn, *args):
+    try:
+        return fn(*args)
+    except ga.NeedsReconnect:
+        raise HTTPException(status_code=403, detail="needs_reconnect")
+    except ga.NotConnected:
+        raise HTTPException(status_code=401, detail="not_connected")
+    except ga.LoginExpired:
+        raise HTTPException(status_code=401, detail="login_expired")
+    except LookupError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=502, detail="Could not complete that right now.")
+
+
+@app.get("/mail/{email_id}/reply-info")
+def mail_reply_info(email_id: str):
+    check_id(email_id)
+    import mailer
+    return mail_errors(mailer.reply_context, email_id)
+
+
+@app.post("/mail/{email_id}/send")
+def mail_send(email_id: str, data: SendIn):
+    # Sends only when the user confirms in the app. It is not an agent tool.
+    check_id(email_id)
+    import mailer
+    return mail_errors(mailer.send_reply, email_id, data.body, data.to)
+
+
+@app.post("/tasks/carry")
+def carry_tasks():
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "UPDATE tasks SET day = :tom WHERE status != 'Done' AND COALESCE(day, :t) <= :t",
+            {"tom": tomorrow_str(), "t": today_str()},
+        )
+        conn.commit()
+        return {"moved": cur.rowcount}
+    finally:
+        conn.close()
+
+
+@app.get("/calls")
+def list_calls():
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT id, name, note FROM calls WHERE done = 0 ORDER BY id DESC").fetchall()
+        return [{"id": r["id"], "name": r["name"], "note": r["note"]} for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/calls", status_code=201)
+def add_call(body: CallIn):
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Who called?")
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "INSERT INTO calls (name, note) VALUES (?, ?)", (name, " ".join(body.note.split()))
+        )
+        conn.commit()
+        return {"id": cur.lastrowid, "name": name, "note": " ".join(body.note.split())}
+    finally:
+        conn.close()
+
+
+@app.patch("/calls/{call_id}")
+def call_done(call_id: int):
+    conn = get_conn()
+    try:
+        cur = conn.execute("UPDATE calls SET done = 1 WHERE id = ?", (call_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Call not found")
+        return {"ok": True}
+    finally:
+        conn.close()

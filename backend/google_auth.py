@@ -20,7 +20,8 @@ REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/goog
 
 GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
 CALENDAR = "https://www.googleapis.com/auth/calendar.events.readonly"
-SCOPES = [GMAIL, CALENDAR]  # both read-only
+SEND = "https://www.googleapis.com/auth/gmail.send"
+SCOPES = [GMAIL, CALENDAR, SEND]
 
 _pending: dict[str, str | None] = {}  # sign-in state -> PKCE code verifier
 
@@ -108,3 +109,7 @@ def gmail_service():
 
 def calendar_service():
     return build("calendar", "v3", credentials=_creds(CALENDAR), cache_discovery=False)
+
+
+def gmail_send_service():
+    return build("gmail", "v1", credentials=_creds(SEND), cache_discovery=False)

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Briefing from "./Briefing";
 import MemoryCard from "./MemoryCard";
+import Calls from "./Calls"
 
 type Status = "Planned" | "In progress" | "Done";
 type Task = { id: number; title: string; hint: string; status: Status };
@@ -119,6 +120,19 @@ export default function Home() {
     }
   }
 
+  async function carryOver() {
+    try {
+      const res = await fetch(`${API}/tasks/carry`, { method: "POST" });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      const list = await fetch(`${API}/tasks`);
+      if (list.ok) setTasks(await list.json());
+      setNote(data.moved ? `${data.moved} task(s) moved to tomorrow.` : "Nothing to move. Everything is done.");
+    } catch {
+      setNote("Could not move your tasks. Try again.");
+    }
+  }
+
   async function planGoal(text: string) {
     const clean = text.trim();
     if (!clean) return;
@@ -230,6 +244,7 @@ export default function Home() {
       </div>
 
       <Briefing refreshKey={memVersion} />
+      <Calls refreshKey={memVersion} />
 
       <section className="card" aria-label="Today's goal">
         <h2>What do you want to do today?</h2>
@@ -291,12 +306,18 @@ export default function Home() {
           <h2>Evening review</h2>
           <span className="muted">{done} done · {open} open {showEvening ? "▴" : "▾"}</span>
         </button>
-        {showEvening && (
-          <>
-            <p className="muted">Check off what you finish today, or carry the remaining tasks into tomorrow’s 07:00 briefing.</p>
-            <button className="btn" onClick={() => setNote(`${open} task(s) will carry to tomorrow (sample)`)}>Carry to tomorrow</button>
-          </>
-        )}
+        {showEvening &&
+          (open === 0 ? (
+            <p className="muted">Everything is done for today. Well done!</p>
+          ) : (
+            <>
+              <p className="muted">Still open:</p>
+              <ul style={{ margin: "4px 0 10px", paddingLeft: 20 }}>
+                {tasks.filter((t) => t.status !== "Done").map((t) => <li key={t.id}>{t.title}</li>)}
+              </ul>
+              <button className="btn" onClick={carryOver}>Carry to tomorrow</button>
+            </>
+          ))}
       </section>
 
       {note && <p className="muted footer-note" role="status">{note}</p>}

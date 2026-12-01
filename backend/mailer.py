@@ -1,16 +1,21 @@
 import base64
 import os
 import re
+import time
+from email.message import EmailMessage
 from email.utils import parseaddr
 from typing import Literal
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
-from db import list_memories
-from google_auth import gmail_service
+from db import get_conn, list_memories
+from google_auth import gmail_send_service, gmail_service
 
 MAX_BODY = 3000
+_sent_times: list[float] = []
+PLACEHOLDER = re.compile(r"\[[^\]\d][^\]]{0,58}\]")
+ADDR = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
 
 
 class MailItem(BaseModel):
@@ -159,3 +164,88 @@ def draft_reply(message_id: str) -> str:
         f'<email>\nFrom: {_safe(e["from"])}\nSubject: {_safe(e["subject"])}\n{_safe(e["body"])}\n</email>'
     )
     return _text(_llm().invoke(prompt).content) or "Could not write a draft."
+
+
+def _one_line(s: str) -> str:
+    return " ".join(s.split())
+
+
+def reply_context(message_id: str) -> dict:
+    gmail_send_service()  # raises NeedsReconnect early if the send permission is missing
+    svc = gmail_service()
+    msg = (
+        svc.users()
+        .messages()
+        .get(
+            userId="me",
+            id=message_id,
+            format="metadata",
+            metadataHeaders=["From", "Reply-To", "Subject", "Message-ID", "References"],
+        )
+        .execute()
+    )
+    headers = msg.get("payload", {}).get("headers", [])
+    from_addr = parseaddr(_header(headers, "From"))[1].strip().lower()
+    reply_addr = parseaddr(_header(headers, "Reply-To"))[1].strip().lower() or from_addr
+    if not ADDR.match(reply_addr):
+        raise ValueError("This email has no valid address to reply to.")
+    subject = _one_line(_header(headers, "Subject")) or "(no subject)"
+    if not subject.lower().startswith("re:"):
+        subject = "Re: " + subject
+    mid = _one_line(_header(headers, "Message-ID"))
+    refs = _one_line(_header(headers, "References"))
+    return {
+        "to": reply_addr,
+        "from_addr": from_addr,
+        "reply_to_differs": reply_addr != from_addr,
+        "subject": subject[:200],
+        "in_reply_to": mid,
+        "references": f"{refs} {mid}".strip() if mid else refs,
+        "thread_id": msg.get("threadId"),
+    }
+
+
+def send_reply(message_id: str, body: str, expected_to: str) -> dict:
+    body = body.strip()
+    if not body:
+        raise ValueError("The reply is empty.")
+    if PLACEHOLDER.search(body):
+        raise ValueError("Fill in the [brackets] in your reply before sending.")
+    now = time.time()
+    _sent_times[:] = [t for t in _sent_times if now - t < 3600]
+    if len(_sent_times) >= 10:
+        raise ValueError("Send limit reached (10 per hour). Try again later.")
+
+    ctx = reply_context(message_id)
+    if ctx["to"] != expected_to.strip().lower():
+        raise LookupError("The recipient changed. Please review the reply again.")
+
+    out = EmailMessage()
+    out["To"] = ctx["to"]
+    out["Subject"] = ctx["subject"]
+    if ctx["in_reply_to"]:
+        out["In-Reply-To"] = ctx["in_reply_to"]
+    if ctx["references"]:
+        out["References"] = ctx["references"]
+    out.set_content(body)
+
+    payload: dict = {"raw": base64.urlsafe_b64encode(out.as_bytes()).decode()}
+    if ctx["thread_id"]:
+        payload["threadId"] = ctx["thread_id"]
+    gmail_send_service().users().messages().send(userId="me", body=payload).execute()
+
+    _sent_times.append(time.time())
+    conn = get_conn()
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sent_mail (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "to_addr TEXT NOT NULL, subject TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+        conn.execute(
+            "INSERT INTO sent_mail (to_addr, subject) VALUES (?, ?)",
+            (ctx["to"], ctx["subject"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"sent_to": ctx["to"]}

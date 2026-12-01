@@ -1,5 +1,6 @@
 import sqlite3
 from pathlib import Path
+from clock import today_str
 
 DB_PATH = Path(__file__).parent / "dawn.db"
 MAX_MEMORIES = 50
@@ -42,6 +43,19 @@ def init_db() -> None:
             conn.executemany(
                 "INSERT INTO tasks (title, hint, status) VALUES (?, ?, ?)", SEED_TASKS
             )
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
+        if "day" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN day TEXT")
+        conn.execute("UPDATE tasks SET day = ? WHERE day IS NULL", (today_str(),))
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS calls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()
     finally:
         conn.close()

@@ -13,9 +13,19 @@ type Email = {
   priority: Priority;
   needs_reply: boolean;
 };
+type Ctx = { to: string; from_addr: string; reply_to_differs: boolean; subject: string };
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 const LABEL: Record<Priority, string> = { high: "Important", normal: "Normal", low: "Low" };
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}${path}`, init);
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(typeof err?.detail === "string" ? err.detail : "Request failed");
+  }
+  return res.json();
+}
 
 function shortDate(s: string) {
   const d = new Date(s);
@@ -29,7 +39,10 @@ export default function MailPage() {
   const [aiOk, setAiOk] = useState(true);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
+  const [needsReconnect, setNeedsReconnect] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [confirm, setConfirm] = useState<Record<string, Ctx>>({});
+  const [sent, setSent] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   async function loadMail() {
@@ -73,9 +86,7 @@ export default function MailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function connect() {
-    window.location.href = `${API}/auth/google/login`;
-  }
+  const connectUrl = `${API}/auth/google/login`;
 
   async function disconnect() {
     try {
@@ -84,6 +95,19 @@ export default function MailPage() {
       setConnected(false);
       setEmails([]);
       setDrafts({});
+      setConfirm({});
+    }
+  }
+
+  function fail(e: unknown) {
+    const m = e instanceof Error ? e.message : "";
+    if (m === "needs_reconnect") {
+      setNeedsReconnect(true);
+      setMsg("");
+    } else if (m === "login_expired" || m === "not_connected") {
+      setConnected(false);
+    } else {
+      setMsg(m || "Something went wrong. Please try again.");
     }
   }
 
@@ -91,15 +115,55 @@ export default function MailPage() {
     setBusy(id);
     setMsg("");
     try {
-      const res = await fetch(`${API}/mail/${id}/draft`, { method: "POST" });
-      if (!res.ok) throw new Error(String(res.status));
-      const data = await res.json();
-      setDrafts((d) => ({ ...d, [id]: data.draft }));
-    } catch {
-      setMsg("Could not write a draft right now. Please try again.");
+      const r = await call<{ draft: string }>(`/mail/${id}/draft`, { method: "POST" });
+      setDrafts((d) => ({ ...d, [id]: r.draft }));
+    } catch (e) {
+      fail(e);
     } finally {
       setBusy(null);
     }
+  }
+
+  async function review(id: string) {
+    setBusy(id);
+    setMsg("");
+    try {
+      const ctx = await call<Ctx>(`/mail/${id}/reply-info`);
+      setConfirm((c) => ({ ...c, [id]: ctx }));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function send(id: string) {
+    const ctx = confirm[id];
+    if (!ctx) return;
+    setBusy(id);
+    setMsg("");
+    try {
+      const r = await call<{ sent_to: string }>(`/mail/${id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: drafts[id], to: ctx.to }),
+      });
+      setSent((s) => ({ ...s, [id]: r.sent_to }));
+      drop(setDrafts, id);
+      drop(setConfirm, id);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function drop<T>(setter: React.Dispatch<React.SetStateAction<Record<string, T>>>, id: string) {
+    setter((s) => {
+      const n = { ...s };
+      delete n[id];
+      return n;
+    });
   }
 
   async function copy(text: string) {
@@ -124,13 +188,20 @@ export default function MailPage() {
 
       {connected === false && (
         <section className="card">
-          <h2>Connect your Gmail</h2>
+          <h2>Connect your Google account</h2>
           <p className="muted">
-            Dawn gets read-only access to your inbox. It cannot send, delete or change anything.
-            Google will show a warning that the app is unverified, because it is in testing mode.
-            Choose Advanced, then continue.
+            Dawn can read your inbox and calendar. It sends an email only when you review the reply and press Send.
+            Google will show a warning that the app is unverified, because it is in testing mode. Choose Advanced, then continue.
           </p>
-          <button className="btn" onClick={connect}>Connect Google</button>
+          <a className="btn" href={connectUrl}>Connect Google</a>
+        </section>
+      )}
+
+      {needsReconnect && (
+        <section className="card">
+          <h2>One more permission needed</h2>
+          <p className="muted">To send replies, Dawn needs your permission to send email. Reconnect and keep every box ticked.</p>
+          <a className="btn" href={connectUrl}>Reconnect Google</a>
         </section>
       )}
 
@@ -151,30 +222,44 @@ export default function MailPage() {
             <p className="muted" style={{ margin: "6px 0 0" }}>{m.summary}</p>
             <p className="muted" style={{ margin: "4px 0 0" }}>{shortDate(m.date)}</p>
 
-            {drafts[m.id] !== undefined ? (
+            {sent[m.id] ? (
+              <p style={{ margin: "10px 0 0" }}><span className="pill done">Sent to {sent[m.id]}</span></p>
+            ) : drafts[m.id] !== undefined ? (
               <>
                 <textarea
                   className="draft"
                   value={drafts[m.id]}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
+                  onChange={(e) => {
+                    setDrafts((d) => ({ ...d, [m.id]: e.target.value }));
+                    drop(setConfirm, m.id); // editing means you must review again
+                  }}
                   aria-label={`Draft reply to ${m.from}`}
                 />
-                <div className="row">
-                  <button className="btn" onClick={() => copy(drafts[m.id])}>Copy draft</button>
-                  <button
-                    className="btn alt"
-                    onClick={() =>
-                      setDrafts((d) => {
-                        const next = { ...d };
-                        delete next[m.id];
-                        return next;
-                      })
-                    }
-                  >
-                    Discard
-                  </button>
-                </div>
-                <p className="muted">Nothing is sent. Sending comes in the next step.</p>
+                {confirm[m.id] ? (
+                  <div className="alert" role="group" aria-label="Confirm sending">
+                    <p><b>To:</b> {confirm[m.id].to}</p>
+                    <p><b>Subject:</b> {confirm[m.id].subject}</p>
+                    {confirm[m.id].reply_to_differs && (
+                      <p><b>Warning:</b> this email asks for replies to a different address than the sender ({confirm[m.id].from_addr}). Make sure that is expected.</p>
+                    )}
+                    <p className="muted">The reply above is sent exactly as written.</p>
+                    <div className="row">
+                      <button className="btn" onClick={() => send(m.id)} disabled={busy === m.id}>
+                        {busy === m.id ? "Sending…" : `Send to ${confirm[m.id].to}`}
+                      </button>
+                      <button className="btn alt" onClick={() => drop(setConfirm, m.id)}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="row">
+                    <button className="btn" onClick={() => review(m.id)} disabled={busy === m.id || !drafts[m.id].trim()}>
+                      {busy === m.id ? "Checking…" : "Review and send"}
+                    </button>
+                    <button className="btn alt" onClick={() => copy(drafts[m.id])}>Copy draft</button>
+                    <button className="btn alt" onClick={() => drop(setDrafts, m.id)}>Discard</button>
+                  </div>
+                )}
+                <p className="muted">Nothing is sent until you press the Send button in the confirmation box.</p>
               </>
             ) : m.needs_reply ? (
               <div className="row">

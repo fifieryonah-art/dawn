@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import google_auth as ga
+from clock import today_str
 from db import get_conn
 
 try:
@@ -53,10 +54,10 @@ def unread_important() -> str:
     return "50+" if n >= 50 else str(n)
 
 
-def _count(sql: str) -> int:
+def _count(sql: str, params: tuple = ()) -> int:
     conn = get_conn()
     try:
-        return conn.execute(sql).fetchone()[0]
+        return conn.execute(sql, params).fetchone()[0]
     finally:
         conn.close()
 
@@ -69,7 +70,10 @@ def build() -> dict:
         "events_error": False,
         "unread_important": None,
         "job_matches": _count("SELECT COUNT(*) FROM jobs WHERE fit >= 70 AND status = 'New'"),
-        "tasks_open": _count("SELECT COUNT(*) FROM tasks WHERE status != 'Done'"),
+        "tasks_open": _count(
+            "SELECT COUNT(*) FROM tasks WHERE status != 'Done' AND COALESCE(day, ?) <= ?",
+            (today_str(), today_str()),
+        ),
     }
     if not data["connected"]:
         return data
