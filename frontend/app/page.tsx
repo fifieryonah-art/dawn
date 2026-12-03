@@ -234,7 +234,7 @@ export default function Home() {
         <div className="logo" aria-hidden>D</div>
         <div className="brand">Dawn<small>{dateText}</small></div>
         <div className="spacer" />
-        <span className="chip">♪ Calm Lo-Fi</span>
+        <Link className="chip" href="/music">♪ Music</Link>
         <button className="icon-btn" aria-label="Settings" onClick={() => setNote("Settings screen comes later")}>⚙</button>
       </div>
 
@@ -337,7 +337,7 @@ export default function Home() {
           🎤
         </button>
         <Link className="tab" href="/jobs">Jobs</Link>
-        <button className="tab" disabled>Music</button>
+        <Link className="tab" href="/music">Music</Link>
       </nav>
     </div>
   );

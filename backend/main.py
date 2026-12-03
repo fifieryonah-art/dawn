@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 
 import google_auth as ga
+import music
 from db import add_memory, delete_memory, get_conn, init_db, list_memories
 
 load_dotenv(Path(__file__).parent / ".env")
@@ -31,6 +32,7 @@ Status = Literal["Planned", "In progress", "Done"]
 async def lifespan(app: FastAPI):
     init_db()
     jobsvc.init_jobs_tables()
+    music.init_music_tables()
     yield
 
 
@@ -69,6 +71,14 @@ class SendIn(BaseModel):
 class CallIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     note: str = Field(default="", max_length=200)
+
+class PlayIn(BaseModel):
+    mood: str | None = Field(default=None, max_length=30)
+    query: str | None = Field(default=None, max_length=100)
+
+
+class TasteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=60)
 
 class JobSearch(BaseModel):
     query: str = Field(min_length=1, max_length=80)
@@ -443,3 +453,46 @@ def call_done(call_id: int):
         return {"ok": True}
     finally:
         conn.close()
+
+# ---------- music ----------
+
+def run_music(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Music search is not reachable right now.")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Something went wrong. Please try again.")
+
+
+@app.get("/music/status")
+def music_status():
+    return {"configured": music.configured()}
+
+
+@app.get("/music/now")
+def music_now():
+    return music.get_now()
+
+
+@app.post("/music/play")
+def music_play(body: PlayIn):
+    return run_music(music.play, body.mood, body.query)
+
+
+@app.get("/music/tastes")
+def music_tastes():
+    return music.list_tastes()
+
+
+@app.post("/music/tastes", status_code=201)
+def music_add_taste(body: TasteIn):
+    return run_music(music.add_taste, body.text)
+
+
+@app.delete("/music/tastes/{taste_id}", status_code=204)
+def music_delete_taste(taste_id: int):
+    if not music.delete_taste(taste_id):
+        raise HTTPException(status_code=404, detail="Not found")

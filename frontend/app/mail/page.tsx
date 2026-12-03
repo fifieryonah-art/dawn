@@ -283,7 +283,7 @@ export default function MailPage() {
         <Link className="tab active" href="/mail">Mail</Link>
         <span />
         <Link className="tab" href="/jobs">Jobs</Link>
-        <button className="tab" disabled>Music</button>
+        <Link className="tab" href="/music">Music</Link>
       </nav>
     </div>
   );
