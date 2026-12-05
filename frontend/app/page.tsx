@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useUser } from "./AuthGate";
 import Briefing from "./Briefing";
 import MemoryCard from "./MemoryCard";
-import Calls from "./Calls"
+import Calls from "./Calls";
 
 type Status = "Planned" | "In progress" | "Done";
 type Task = { id: number; title: string; hint: string; status: Status };
@@ -25,10 +26,11 @@ type Rec = {
 
 const FILTERS: Filter[] = ["All", "Planned", "In progress", "Done"];
 const MODES: Mode[] = ["Voice", "Both", "Text"];
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 const VOICE_LANG = "en-GB"; // language the microphone listens for
 
 export default function Home() {
+  const { user, signOut } = useUser();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [thinking, setThinking] = useState(false);
@@ -36,8 +38,7 @@ export default function Home() {
   const [mode, setMode] = useState<Mode>("Both");
   const [filter, setFilter] = useState<Filter>("All");
   const [goal, setGoal] = useState("");
-  const [greeting, setGreeting] = useState("Hello");
-  const [dateText, setDateText] = useState("");
+  const [now, setNow] = useState<Date | null>(null);
   const [showEvening, setShowEvening] = useState(false);
   const [note, setNote] = useState("");
   const [backendMsg, setBackendMsg] = useState("");
@@ -45,11 +46,14 @@ export default function Home() {
   const recRef = useRef<Rec | null>(null);
 
   useEffect(() => {
-    const now = new Date();
-    const h = now.getHours();
-    setGreeting(h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening");
-    setDateText(now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }));
-    setShowEvening(h >= 18);
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      if (current.getHours() >= 18) setShowEvening(true);
+    };
+    tick();
+    const id = setInterval(tick, 30000);
+    return () => clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -228,6 +232,12 @@ export default function Home() {
     }
   }
 
+  const hour = now?.getHours() ?? 12;
+  const greeting = !now ? "Hello" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const dateText = now ? now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "";
+  const clockText = now ? now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
+  const firstName = user.name.split(" ")[0];
+
   return (
     <div className="app">
       <div className="top">
@@ -235,12 +245,21 @@ export default function Home() {
         <div className="brand">Dawn<small>{dateText}</small></div>
         <div className="spacer" />
         <Link className="chip" href="/music">♪ Music</Link>
-        <button className="icon-btn" aria-label="Settings" onClick={() => setNote("Settings screen comes later")}>⚙</button>
+      </div>
+
+      <div className="acct">
+        {user.picture && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="avatar" src={user.picture} alt="" referrerPolicy="no-referrer" />
+        )}
+        <span className="muted">{user.email}</span>
+        <span className="spacer" />
+        <button className="link" onClick={signOut}>Sign out</button>
       </div>
 
       <div className="hello">
-        <h1>{greeting}, Sam</h1>
-        <span className="alarm">⏰ 07:00</span>
+        <h1>{greeting}{firstName ? `, ${firstName}` : ""}</h1>
+        <span className="alarm">🕒 {clockText}</span>
       </div>
 
       <Briefing refreshKey={memVersion} />

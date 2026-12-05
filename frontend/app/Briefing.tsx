@@ -13,7 +13,7 @@ type Data = {
   tasks_open: number;
 };
 
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
 export default function Briefing({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<Data | null>(null);

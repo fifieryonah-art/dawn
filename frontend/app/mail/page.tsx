@@ -15,7 +15,7 @@ type Email = {
 };
 type Ctx = { to: string; from_addr: string; reply_to_differs: boolean; subject: string };
 
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 const LABEL: Record<Priority, string> = { high: "Important", normal: "Normal", low: "Low" };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {

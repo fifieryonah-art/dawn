@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 type Now = { video_id: string; title: string; channel: string } | null;
 type Taste = { id: number; text: string };
 
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 const MOODS = ["Calm", "Upbeat", "Focus", "Gospel", "Afrobeat"];
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 

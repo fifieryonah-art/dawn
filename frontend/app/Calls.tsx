@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 type Call = { id: number; name: string; note: string };
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
 export default function Calls({ refreshKey = 0 }: { refreshKey?: number }) {
   const [calls, setCalls] = useState<Call[]>([]);

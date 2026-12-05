@@ -16,7 +16,7 @@ type Job = {
 };
 type Tailored = { cv: string; changes: string[]; gaps: string[] };
 
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 const STATUSES = ["New", "Saved", "Applied", "Interview", "Rejected"];
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {

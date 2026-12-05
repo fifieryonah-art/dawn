@@ -1,17 +1,12 @@
 import type { NextConfig } from "next";
 
+const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000";
+
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
+  async rewrites() {
+    return [{ source: "/api/:path*", destination: `${BACKEND}/:path*` }];
   },
+  experimental: { proxyTimeout: 120_000 },
 };
 
 export default nextConfig;

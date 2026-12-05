@@ -10,12 +10,13 @@ from typing import Literal
 
 from clock import today_str, tomorrow_str
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 
+import auth
 import google_auth as ga
 import music
 from db import add_memory, delete_memory, get_conn, init_db, list_memories
@@ -33,14 +34,33 @@ async def lifespan(app: FastAPI):
     init_db()
     jobsvc.init_jobs_tables()
     music.init_music_tables()
+    auth.init_auth_tables()
     yield
 
 
 app = FastAPI(title="Dawn API", lifespan=lifespan)
 
+PUBLIC_PATHS = {
+    "/", "/health", "/docs", "/redoc", "/openapi.json",
+    "/auth/signin", "/auth/login/callback", "/auth/me", "/auth/logout",
+}
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+    user = auth.user_from_token(request.cookies.get(auth.COOKIE))
+    if not user:
+        return JSONResponse({"detail": "not_signed_in"}, status_code=401)
+    request.state.user = user
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted({FRONTEND_URL, "http://localhost:3000", "http://127.0.0.1:3000"}),
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -496,3 +516,44 @@ def music_add_taste(body: TasteIn):
 def music_delete_taste(taste_id: int):
     if not music.delete_taste(taste_id):
         raise HTTPException(status_code=404, detail="Not found")
+
+# ---------- sign in ----------
+
+@app.get("/auth/signin")
+def signin():
+    try:
+        return RedirectResponse(auth.signin_url())
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/auth/login/callback")
+def login_callback(state: str = "", code: str = "", error: str = ""):
+    if error or not code:
+        return RedirectResponse(f"{FRONTEND_URL}/?login=denied")
+    try:
+        token = auth.finish_signin(state, code)
+    except auth.Private:
+        return RedirectResponse(f"{FRONTEND_URL}/?login=private")
+    except Exception:
+        return RedirectResponse(f"{FRONTEND_URL}/?login=failed")
+    resp = RedirectResponse(f"{FRONTEND_URL}/")
+    auth.set_cookie(resp, token)
+    return resp
+
+
+@app.get("/auth/me")
+def auth_me(request: Request, response: Response):
+    token = request.cookies.get(auth.COOKIE)
+    user = auth.user_from_token(token)
+    if user and token and auth.extend(token):
+        auth.set_cookie(response, token)
+    return {"user": user}
+
+
+@app.post("/auth/logout")
+def auth_logout(request: Request):
+    auth.end_session(request.cookies.get(auth.COOKIE))
+    resp = Response(status_code=204)
+    auth.clear_cookie(resp)
+    return resp

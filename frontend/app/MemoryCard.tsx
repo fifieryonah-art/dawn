@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 type Memory = { id: number; content: string };
-const API = process.env.NEXT_PUBLIC_API_URL;
+const API = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
 export default function MemoryCard({ refreshKey }: { refreshKey: number }) {
   const [items, setItems] = useState<Memory[]>([]);
